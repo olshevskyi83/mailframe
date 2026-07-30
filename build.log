@@ -1,0 +1,120 @@
+--progress is a global compose flag, better use `docker compose --progress xx build ...
+ Image mailframe-mailframe Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 564B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 446B done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:22-alpine
+#3 DONE 0.5s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 129B done
+#4 DONE 0.0s
+
+#5 [dependencies 1/5] FROM docker.io/library/node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+#5 resolve docker.io/library/node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 0.0s done
+#5 DONE 0.0s
+
+#6 [dependencies 2/5] WORKDIR /app
+#6 CACHED
+
+#7 [internal] load build context
+#7 transferring context: 6.12kB 0.0s done
+#7 DONE 0.0s
+
+#8 [runtime 3/4] RUN corepack enable
+#8 ...
+
+#9 [dependencies 3/5] RUN corepack enable
+#9 DONE 0.3s
+
+#8 [runtime 3/4] RUN corepack enable
+#8 DONE 0.3s
+
+#10 [dependencies 4/5] COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+#10 DONE 0.1s
+
+#11 [dependencies 5/5] RUN pnpm install --frozen-lockfile
+#11 0.437 ! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-11.18.0.tgz
+#11 1.836 ? Verifying lockfile against supply-chain policies (694 entries)...
+#11 1.845 Lockfile is up to date, resolution step is skipped
+#11 1.968 Progress: resolved 1, reused 0, downloaded 0, added 0
+#11 2.059 Packages: +492
+#11 2.059 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+#11 2.572 Packages are hard linked from the content-addressable store to the virtual store.
+#11 2.572   Content-addressable store is at: /root/.local/share/pnpm/store/v11
+#11 2.572   Virtual store is at:             node_modules/.pnpm
+#11 2.968 Progress: resolved 492, reused 0, downloaded 111, added 111
+#11 3.970 Progress: resolved 492, reused 0, downloaded 222, added 219
+#11 4.970 Progress: resolved 492, reused 0, downloaded 344, added 344
+#11 5.973 Progress: resolved 492, reused 0, downloaded 481, added 481
+#11 6.972 Progress: resolved 492, reused 0, downloaded 484, added 484
+#11 7.972 Progress: resolved 492, reused 0, downloaded 488, added 488
+#11 8.727 ✓ Lockfile passes supply-chain policies (694 entries in 6.8s)
+#11 8.972 Progress: resolved 492, reused 0, downloaded 489, added 489
+#11 11.10 Progress: resolved 492, reused 0, downloaded 490, added 489
+#11 11.60 Progress: resolved 492, reused 0, downloaded 492, added 492, done
+#11 11.95 
+#11 11.95 dependencies:
+#11 11.95 + drizzle-orm 0.45.2
+#11 11.95 + next 16.2.6
+#11 11.95 + react 19.2.6
+#11 11.95 + react-dom 19.2.6
+#11 11.95 
+#11 11.95 devDependencies:
+#11 11.95 + @cloudflare/vite-plugin 1.37.1
+#11 11.95 + @tailwindcss/postcss 4.2.1
+#11 11.95 + @types/node 22.19.19
+#11 11.95 + @types/react 19.2.14
+#11 11.95 + @types/react-dom 19.2.3
+#11 11.95 + @vitejs/plugin-react 6.0.2
+#11 11.95 + @vitejs/plugin-rsc 0.5.26
+#11 11.95 + drizzle-kit 0.31.10
+#11 11.95 + eslint 9.39.4
+#11 11.95 + eslint-config-next 16.2.6
+#11 11.95 + react-server-dom-webpack 19.2.6
+#11 11.95 + tailwindcss 4.2.1
+#11 11.95 + typescript 5.9.3
+#11 11.95 + vinext 0.0.50
+#11 11.95 + vite 8.0.13
+#11 11.95 + wrangler 4.92.0
+#11 11.95 
+#11 12.03 [ERR_PNPM_IGNORED_BUILDS] Ignored build scripts: esbuild@0.18.20, esbuild@0.25.12, esbuild@0.27.3, esbuild@0.28.1, sharp@0.34.5, unrs-resolver@1.12.2, workerd@1.20260515.1
+#11 12.03 
+#11 12.03 Run "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.
+#11 ERROR: process "/bin/sh -c pnpm install --frozen-lockfile" did not complete successfully: exit code: 1
+------
+ > [dependencies 5/5] RUN pnpm install --frozen-lockfile:
+11.95 + react-server-dom-webpack 19.2.6
+11.95 + tailwindcss 4.2.1
+11.95 + typescript 5.9.3
+11.95 + vinext 0.0.50
+11.95 + vite 8.0.13
+11.95 + wrangler 4.92.0
+11.95 
+12.03 [ERR_PNPM_IGNORED_BUILDS] Ignored build scripts: esbuild@0.18.20, esbuild@0.25.12, esbuild@0.27.3, esbuild@0.28.1, sharp@0.34.5, unrs-resolver@1.12.2, workerd@1.20260515.1
+12.03 
+12.03 Run "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.
+------
+Dockerfile:5
+
+--------------------
+
+   3 |     RUN corepack enable
+
+   4 |     COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+
+   5 | >>> RUN pnpm install --frozen-lockfile
+
+   6 |     
+
+   7 |     FROM dependencies AS build
+
+--------------------
+
+failed to solve: process "/bin/sh -c pnpm install --frozen-lockfile" did not complete successfully: exit code: 1
+

@@ -1,0 +1,1001 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+type AttachmentType =
+  | "pdf"
+  | "docx"
+  | "xlsx"
+  | "image"
+  | "archive"
+  | "other";
+
+type Attachment = {
+  id: string;
+  name: string;
+  size: string;
+  type: AttachmentType;
+};
+
+type Message = {
+  id: string;
+  senderName: string;
+  senderEmail: string;
+  recipientName: string;
+  recipientEmail: string;
+  cc: string;
+  date: string;
+  body: string;
+  signature: string;
+  quotePrevious: boolean;
+  attachments: Attachment[];
+  messageId: string;
+};
+
+type Project = {
+  subject: string;
+  mailboxName: string;
+  mailboxEmail: string;
+  locale: "en-GB" | "de-DE" | "uk-UA";
+  printHeaderLeft: string;
+  printHeaderRight: string;
+  printFooterLeft: string;
+  printFooterRight: string;
+  messages: Message[];
+};
+
+const STORAGE_KEY = "email-thread-studio-v1";
+
+const ATTACHMENT_TYPES: AttachmentType[] = [
+  "pdf",
+  "docx",
+  "xlsx",
+  "image",
+  "archive",
+  "other",
+];
+
+const ATTACHMENT_TYPE_LABELS: Record<AttachmentType, string> = {
+  pdf: "PDF",
+  docx: "DOCX",
+  xlsx: "XLSX",
+  image: "Image",
+  archive: "Archive",
+  other: "Other",
+};
+
+const ATTACHMENT_ICON_LABELS: Record<AttachmentType, string> = {
+  pdf: "PDF",
+  docx: "W",
+  xlsx: "X",
+  image: "IMG",
+  archive: "ZIP",
+  other: "FILE",
+};
+
+const createLocalId = () =>
+  globalThis.crypto?.randomUUID?.() ??
+  `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+const makeMessageId = () =>
+  `${createLocalId().replaceAll("-", "").slice(0, 18)}@mock.local`;
+
+function isAttachmentType(value: unknown): value is AttachmentType {
+  return (
+    typeof value === "string" &&
+    ATTACHMENT_TYPES.includes(value as AttachmentType)
+  );
+}
+
+function detectAttachmentType(name: string): AttachmentType {
+  const ext = name.includes(".")
+    ? name.slice(name.lastIndexOf(".") + 1).toLowerCase()
+    : "";
+  if (ext === "pdf") return "pdf";
+  if (["doc", "docx", "odt", "rtf"].includes(ext)) return "docx";
+  if (["xls", "xlsx", "ods", "csv"].includes(ext)) return "xlsx";
+  if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "image";
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "archive";
+  return "other";
+}
+
+function formatLocalDateTime(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function formatDate(value: string, locale: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "long",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function formatPrintStamp(locale: string) {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date());
+}
+
+function normalizeAttachment(raw: unknown): Attachment | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  const name = typeof item.name === "string" ? item.name.trim() : "";
+  const size = typeof item.size === "string" ? item.size.trim() : "";
+  if (!name) return null;
+  return {
+    id:
+      typeof item.id === "string" && item.id.trim()
+        ? item.id
+        : createLocalId(),
+    name,
+    size: size || "0 KB",
+    type: isAttachmentType(item.type) ? item.type : detectAttachmentType(name),
+  };
+}
+
+function migrateMessage(raw: unknown): Message | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  if (typeof item.id !== "string" || !item.id) return null;
+
+  let attachments: Attachment[] = [];
+  if (Array.isArray(item.attachments)) {
+    attachments = item.attachments
+      .map(normalizeAttachment)
+      .filter((attachment): attachment is Attachment => attachment !== null);
+  } else if (item.attachment) {
+    const migrated = normalizeAttachment(item.attachment);
+    if (migrated) attachments = [migrated];
+  }
+
+  const dateCandidate =
+    typeof item.date === "string" ? item.date : formatLocalDateTime(new Date());
+  const date = Number.isNaN(new Date(dateCandidate).getTime())
+    ? formatLocalDateTime(new Date())
+    : dateCandidate;
+
+  return {
+    id: item.id,
+    senderName: typeof item.senderName === "string" ? item.senderName : "",
+    senderEmail: typeof item.senderEmail === "string" ? item.senderEmail : "",
+    recipientName:
+      typeof item.recipientName === "string" ? item.recipientName : "",
+    recipientEmail:
+      typeof item.recipientEmail === "string" ? item.recipientEmail : "",
+    cc: typeof item.cc === "string" ? item.cc : "",
+    date,
+    body: typeof item.body === "string" ? item.body : "",
+    signature: typeof item.signature === "string" ? item.signature : "",
+    quotePrevious: Boolean(item.quotePrevious),
+    attachments,
+    messageId:
+      typeof item.messageId === "string" && item.messageId
+        ? item.messageId
+        : makeMessageId(),
+  };
+}
+
+function migrateProject(raw: unknown): Project | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  if (typeof item.subject !== "string" || !Array.isArray(item.messages)) {
+    return null;
+  }
+
+  const messages = item.messages
+    .map(migrateMessage)
+    .filter((message): message is Message => message !== null);
+  if (messages.length === 0) return null;
+
+  const locale =
+    item.locale === "de-DE" || item.locale === "uk-UA" || item.locale === "en-GB"
+      ? item.locale
+      : "en-GB";
+
+  return {
+    subject: item.subject,
+    mailboxName: typeof item.mailboxName === "string" ? item.mailboxName : "",
+    mailboxEmail:
+      typeof item.mailboxEmail === "string" ? item.mailboxEmail : "",
+    locale,
+    printHeaderLeft:
+      typeof item.printHeaderLeft === "string"
+        ? item.printHeaderLeft
+        : `Gmail — ${item.subject}`,
+    printHeaderRight:
+      typeof item.printHeaderRight === "string"
+        ? item.printHeaderRight
+        : "https://mail.google.com/mail/u/0/#mock-thread",
+    printFooterLeft:
+      typeof item.printFooterLeft === "string" ? item.printFooterLeft : "",
+    printFooterRight:
+      typeof item.printFooterRight === "string" ? item.printFooterRight : "",
+    messages,
+  };
+}
+
+const initialProject: Project = {
+  subject: "Payment schedule confirmation",
+  mailboxName: "Alex Morgan",
+  mailboxEmail: "alex.morgan@example.com",
+  locale: "en-GB",
+  printHeaderLeft: "Gmail — Payment schedule confirmation",
+  printHeaderRight: "https://mail.google.com/mail/u/0/#mock-thread",
+  printFooterLeft: "",
+  printFooterRight: "",
+  messages: [
+    {
+      id: "m1",
+      senderName: "Sarah Miller",
+      senderEmail: "sarah.miller@example.org",
+      recipientName: "Alex Morgan",
+      recipientEmail: "alex.morgan@example.com",
+      cc: "",
+      date: "2026-07-07T15:02",
+      body:
+        "Hello Alex,\n\nPlease find the requested documents attached. Could you confirm that you have received them?",
+      signature: "Kind regards,\nSarah Miller",
+      quotePrevious: false,
+      attachments: [
+        {
+          id: "a1",
+          name: "document.pdf",
+          size: "531 KB",
+          type: "pdf",
+        },
+        {
+          id: "a2",
+          name: "letter.docx",
+          size: "148 KB",
+          type: "docx",
+        },
+        {
+          id: "a3",
+          name: "schedule.xlsx",
+          size: "96 KB",
+          type: "xlsx",
+        },
+      ],
+      messageId: "demo-first-20260707@mock.local",
+    },
+    {
+      id: "m2",
+      senderName: "Alex Morgan",
+      senderEmail: "alex.morgan@example.com",
+      recipientName: "Sarah Miller",
+      recipientEmail: "sarah.miller@example.org",
+      cc: "",
+      date: "2026-07-07T15:10",
+      body:
+        "Hello Sarah,\n\nThank you for your message. I have received the documents.\n\nCould you please confirm whether the payment deadline can be extended by one month?",
+      signature: "Kind regards,\nAlex Morgan",
+      quotePrevious: true,
+      attachments: [],
+      messageId: "demo-reply-20260707@mock.local",
+    },
+    {
+      id: "m3",
+      senderName: "Sarah Miller",
+      senderEmail: "sarah.miller@example.org",
+      recipientName: "Alex Morgan",
+      recipientEmail: "alex.morgan@example.com",
+      cc: "",
+      date: "2026-07-07T15:21",
+      body:
+        "Hello Alex,\n\nThank you for your reply. The requested extension has been approved. The updated payment deadline is 7 August 2026.\n\nPlease let us know if you need any further information.",
+      signature: "Kind regards,\nSarah Miller",
+      quotePrevious: false,
+      attachments: [],
+      messageId: "demo-confirm-20260707@mock.local",
+    },
+  ],
+};
+
+function Person({
+  name,
+  email,
+  strong = false,
+}: {
+  name: string;
+  email: string;
+  strong?: boolean;
+}) {
+  return (
+    <span>
+      <span className={strong ? "strong" : ""}>{name}</span>{" "}
+      <span className="email">&lt;{email}&gt;</span>
+    </span>
+  );
+}
+
+function FileIcon({ type }: { type: AttachmentType }) {
+  return (
+    <span className={`file-icon file-icon--${type}`} aria-hidden="true">
+      {ATTACHMENT_ICON_LABELS[type]}
+    </span>
+  );
+}
+
+export default function Home() {
+  const [project, setProject] = useState<Project>(initialProject);
+  const [selectedId, setSelectedId] = useState(initialProject.messages[0].id);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return;
+    try {
+      const migrated = migrateProject(JSON.parse(stored));
+      if (!migrated) throw new Error("invalid project");
+      setProject(migrated);
+      setSelectedId(migrated.messages[0]?.id ?? "");
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+    } catch {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  }, []);
+
+  const selected =
+    project.messages.find((message) => message.id === selectedId) ??
+    project.messages[0];
+  const selectedAttachments = selected?.attachments ?? [];
+
+  const orderedMessages = useMemo(
+    () =>
+      [...(Array.isArray(project.messages) ? project.messages : [])].sort(
+        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+      ),
+    [project.messages],
+  );
+
+  const patchProject = (patch: Partial<Project>) => {
+    setProject((current) => ({ ...current, ...patch }));
+    setSaved(false);
+  };
+
+  const patchMessage = (patch: Partial<Message>) => {
+    setProject((current) => ({
+      ...current,
+      messages: current.messages.map((message) =>
+        message.id === selectedId ? { ...message, ...patch } : message,
+      ),
+    }));
+    setSaved(false);
+  };
+
+  const updateAttachment = (
+    attachmentId: string,
+    patch: Partial<Attachment>,
+  ) => {
+    if (!selected) return;
+    patchMessage({
+      attachments: selectedAttachments.map((attachment) =>
+        attachment.id === attachmentId
+          ? { ...attachment, ...patch }
+          : attachment,
+      ),
+    });
+  };
+
+  const addAttachment = () => {
+    if (!selected) return;
+    const next: Attachment = {
+      id: createLocalId(),
+      name: "file.pdf",
+      size: "240 KB",
+      type: "pdf",
+    };
+    patchMessage({ attachments: [...selectedAttachments, next] });
+  };
+
+  const removeAttachment = (attachmentId: string) => {
+    if (!selected) return;
+    patchMessage({
+      attachments: selectedAttachments.filter(
+        (attachment) => attachment.id !== attachmentId,
+      ),
+    });
+  };
+
+  const addMessage = () => {
+    const id = createLocalId();
+    setProject((current) => {
+      const messages = Array.isArray(current.messages) ? current.messages : [];
+      const ordered = [...messages].sort(
+        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+      );
+      const last = ordered.at(-1);
+      const nextDate = new Date(last?.date || Date.now());
+      if (Number.isNaN(nextDate.getTime())) {
+        nextDate.setTime(Date.now());
+      }
+      nextDate.setMinutes(nextDate.getMinutes() + 5);
+      const message: Message = {
+        id,
+        senderName: last?.recipientName ?? "",
+        senderEmail: last?.recipientEmail ?? "",
+        recipientName: last?.senderName ?? "",
+        recipientEmail: last?.senderEmail ?? "",
+        cc: "",
+        date: formatLocalDateTime(nextDate),
+        body: "Hello,\n\n",
+        signature: "Kind regards",
+        quotePrevious: messages.length > 0,
+        attachments: [],
+        messageId: makeMessageId(),
+      };
+      return {
+        ...current,
+        messages: [...messages, message],
+      };
+    });
+    setSelectedId(id);
+    setSaved(false);
+  };
+
+  const removeMessage = () => {
+    if (project.messages.length <= 1) return;
+    const index = project.messages.findIndex(
+      (message) => message.id === selectedId,
+    );
+    const messages = project.messages.filter(
+      (message) => message.id !== selectedId,
+    );
+    patchProject({ messages });
+    setSelectedId(messages[Math.max(0, index - 1)]?.id ?? messages[0].id);
+  };
+
+  const saveProject = () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 1800);
+  };
+
+  const resetProject = () => {
+    setProject(initialProject);
+    setSelectedId(initialProject.messages[0].id);
+    localStorage.removeItem(STORAGE_KEY);
+    setSaved(false);
+  };
+
+  const importProject = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const migrated = migrateProject(JSON.parse(String(reader.result)));
+        if (!migrated) throw new Error();
+        setProject(migrated);
+        setSelectedId(migrated.messages[0]?.id ?? "");
+        setSaved(false);
+      } catch {
+        alert("Could not read the project file.");
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const exportProject = () => {
+    const blob = new Blob([JSON.stringify(project, null, 2)], {
+      type: "application/json",
+    });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "email-thread-project.json";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">M</div>
+          <div>
+            <h1>Mailframe</h1>
+            <p>Email thread editor</p>
+          </div>
+        </div>
+        <div className="top-actions">
+          <span className="status-pill">
+            <span className="status-dot" /> Stored locally
+          </span>
+          <button type="button" className="button secondary" onClick={saveProject}>
+            {saved ? "Saved" : "Save"}
+          </button>
+          <div className="export-pdf-wrap">
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => window.print()}
+            >
+              Export PDF
+            </button>
+            <p className="print-hint">
+              For a consistent PDF, disable the browser’s Headers and footers
+              option.
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <div className="workspace">
+        <aside className="sidebar panel">
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">Email thread</span>
+              <h2>{project.messages.length} messages</h2>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={addMessage}
+              aria-label="Add message"
+              title="Add message"
+            >
+              +
+            </button>
+          </div>
+
+          <div className="message-list">
+            {orderedMessages.map((message, index) => (
+              <button
+                type="button"
+                className={`message-item ${message.id === selectedId ? "active" : ""}`}
+                key={message.id}
+                onClick={() => setSelectedId(message.id)}
+              >
+                <span className="avatar">
+                  {(message.senderName || "?").slice(0, 1).toUpperCase()}
+                </span>
+                <span className="message-summary">
+                  <strong>{message.senderName || "Unnamed"}</strong>
+                  <small>
+                    {message.body.split("\n").find(Boolean) || "Empty message"}
+                  </small>
+                  <time>{formatDate(message.date, project.locale)}</time>
+                </span>
+                <span className="message-index">{index + 1}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="sidebar-tools">
+            <button type="button" onClick={exportProject}>
+              Export project
+            </button>
+            <label>
+              Import project
+              <input
+                type="file"
+                accept="application/json"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) importProject(file);
+                }}
+              />
+            </label>
+            <button type="button" onClick={resetProject}>
+              Reset demo
+            </button>
+          </div>
+        </aside>
+
+        <section className="editor panel">
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">Editor</span>
+              <h2>Messages</h2>
+            </div>
+            <button
+              type="button"
+              className="delete-button"
+              disabled={project.messages.length <= 1}
+              onClick={removeMessage}
+            >
+              Delete
+            </button>
+          </div>
+
+          <div className="form-grid project-fields">
+            <label className="wide">
+              Thread subject
+              <input
+                value={project.subject}
+                onChange={(event) =>
+                  patchProject({ subject: event.target.value })
+                }
+              />
+            </label>
+            <label>
+              Mailbox owner
+              <input
+                value={project.mailboxName}
+                onChange={(event) =>
+                  patchProject({ mailboxName: event.target.value })
+                }
+              />
+            </label>
+            <label>
+              Mailbox email
+              <input
+                type="email"
+                value={project.mailboxEmail}
+                onChange={(event) =>
+                  patchProject({ mailboxEmail: event.target.value })
+                }
+              />
+            </label>
+          </div>
+
+          <div className="form-grid print-fields">
+            <div className="wide print-fields-heading">
+              <span className="eyebrow">Print</span>
+              <h3>Print header and footer</h3>
+            </div>
+            <label className="wide">
+              Header — left
+              <input
+                value={project.printHeaderLeft}
+                onChange={(event) =>
+                  patchProject({ printHeaderLeft: event.target.value })
+                }
+              />
+            </label>
+            <label className="wide">
+              Header — right
+              <input
+                value={project.printHeaderRight}
+                onChange={(event) =>
+                  patchProject({ printHeaderRight: event.target.value })
+                }
+              />
+            </label>
+            <label className="wide">
+              Footer — left
+              <input
+                value={project.printFooterLeft}
+                placeholder="optional"
+                onChange={(event) =>
+                  patchProject({ printFooterLeft: event.target.value })
+                }
+              />
+            </label>
+            <label className="wide">
+              Footer — right
+              <input
+                value={project.printFooterRight}
+                placeholder="Leave empty for current print date"
+                onChange={(event) =>
+                  patchProject({ printFooterRight: event.target.value })
+                }
+              />
+            </label>
+          </div>
+
+          {selected && (
+            <div className="form-grid message-fields">
+              <label>
+                Sender name
+                <input
+                  value={selected.senderName}
+                  onChange={(event) =>
+                    patchMessage({ senderName: event.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Sender email
+                <input
+                  type="email"
+                  value={selected.senderEmail}
+                  onChange={(event) =>
+                    patchMessage({ senderEmail: event.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Recipient name
+                <input
+                  value={selected.recipientName}
+                  onChange={(event) =>
+                    patchMessage({ recipientName: event.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Recipient email
+                <input
+                  type="email"
+                  value={selected.recipientEmail}
+                  onChange={(event) =>
+                    patchMessage({ recipientEmail: event.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Date and time
+                <input
+                  type="datetime-local"
+                  value={selected.date}
+                  onChange={(event) =>
+                    patchMessage({ date: event.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Cc
+                <input
+                  type="email"
+                  value={selected.cc}
+                  placeholder="optional"
+                  onChange={(event) => patchMessage({ cc: event.target.value })}
+                />
+              </label>
+              <label className="wide">
+                Message body
+                <textarea
+                  rows={8}
+                  value={selected.body}
+                  onChange={(event) =>
+                    patchMessage({ body: event.target.value })
+                  }
+                />
+              </label>
+              <label className="wide">
+                Signature
+                <textarea
+                  rows={4}
+                  value={selected.signature}
+                  onChange={(event) =>
+                    patchMessage({ signature: event.target.value })
+                  }
+                />
+              </label>
+
+              <div className="attachments-editor wide">
+                <div className="attachments-editor-head">
+                  <span>Attachments ({selectedAttachments.length})</span>
+                  <button type="button" onClick={addAttachment}>
+                    Add attachment
+                  </button>
+                </div>
+                {selectedAttachments.length === 0 ? (
+                  <p className="attachments-empty">
+                    No attachments. Add files as name, size, and type only.
+                  </p>
+                ) : (
+                  <div className="attachments-editor-list">
+                    {selectedAttachments.map((attachment) => (
+                      <div className="attachment-editor-row" key={attachment.id}>
+                        <div className="attachment-editor-preview">
+                          <FileIcon type={attachment.type} />
+                        </div>
+                        <label>
+                          File name
+                          <input
+                            value={attachment.name}
+                            placeholder="e.g. Invoice.pdf"
+                            onChange={(event) => {
+                              const name = event.target.value;
+                              updateAttachment(attachment.id, {
+                                name,
+                                type: detectAttachmentType(name),
+                              });
+                            }}
+                          />
+                        </label>
+                        <label>
+                          File size
+                          <input
+                            value={attachment.size}
+                            placeholder="240 KB"
+                            onChange={(event) =>
+                              updateAttachment(attachment.id, {
+                                size: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                        <label>
+                          File type
+                          <select
+                            value={attachment.type}
+                            onChange={(event) =>
+                              updateAttachment(attachment.id, {
+                                type: event.target.value as AttachmentType,
+                              })
+                            }
+                          >
+                            {ATTACHMENT_TYPES.map((type) => (
+                              <option key={type} value={type}>
+                                {ATTACHMENT_TYPE_LABELS[type]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button
+                          type="button"
+                          className="attachment-remove"
+                          onClick={() => removeAttachment(attachment.id)}
+                          title="Delete attachment"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="synthetic-row wide">
+                <div>
+                  <span>Synthetic Message-ID</span>
+                  <code>{selected.messageId}</code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => patchMessage({ messageId: makeMessageId() })}
+                >
+                  Regenerate
+                </button>
+              </div>
+
+              <label className="check-row wide">
+                <input
+                  type="checkbox"
+                  checked={selected.quotePrevious}
+                  onChange={(event) =>
+                    patchMessage({ quotePrevious: event.target.checked })
+                  }
+                />
+                Quote previous message
+              </label>
+            </div>
+          )}
+        </section>
+
+        <section className="preview-wrap">
+          <div className="preview-toolbar">
+            <div>
+              <span className="eyebrow">Preview</span>
+              <span className="paper-size">Letter · 612 × 792 pt</span>
+            </div>
+            <select
+              aria-label="Date language"
+              value={project.locale}
+              onChange={(event) =>
+                patchProject({
+                  locale: event.target.value as Project["locale"],
+                })
+              }
+            >
+              <option value="en-GB">English dates</option>
+              <option value="de-DE">German dates</option>
+              <option value="uk-UA">Ukrainian dates</option>
+            </select>
+          </div>
+
+          <div className="preview-sheet">
+            <article className="print-document">
+              <div className="print-page-header">
+                <span className="print-header-left">
+                  {project.printHeaderLeft}
+                </span>
+                <span className="print-header-right">
+                  {project.printHeaderRight}
+                </span>
+              </div>
+
+              <div className="gmail-content">
+                <header className="gmail-header">
+                  <div className="gmail-wordmark">
+                    <img
+                      src="/gmail-logo.png"
+                      alt=""
+                      className="gmail-logo"
+                    />
+                    <strong>Gmail</strong>
+                  </div>
+                  <Person
+                    name={project.mailboxName}
+                    email={project.mailboxEmail}
+                    strong
+                  />
+                </header>
+
+                <div className="thread-title">
+                  <h2>{project.subject || "No subject"}</h2>
+                  <p>Messages: {project.messages.length}</p>
+                </div>
+
+                {orderedMessages.map((message, index) => {
+                  const previous = orderedMessages[index - 1];
+                  const attachments = message.attachments ?? [];
+                  return (
+                    <section className="printed-message" key={message.id}>
+                      <div className="printed-meta">
+                        <div>
+                          <Person
+                            name={message.senderName}
+                            email={message.senderEmail}
+                            strong
+                          />
+                          <p>
+                            To:{" "}
+                            <Person
+                              name={message.recipientName}
+                              email={message.recipientEmail}
+                            />
+                          </p>
+                          {message.cc ? <p>Cc: {message.cc}</p> : null}
+                        </div>
+                        <time>{formatDate(message.date, project.locale)}</time>
+                      </div>
+
+                      <div className="printed-body">
+                        <p>{message.body}</p>
+                        <p className="signature">{message.signature}</p>
+                      </div>
+
+                      {attachments.length > 0 ? (
+                        <div className="attachments-list">
+                          {attachments.map((attachment) => (
+                            <div
+                              className="attachment-card"
+                              key={attachment.id}
+                            >
+                              <FileIcon type={attachment.type} />
+                              <span>
+                                <strong>{attachment.name}</strong>
+                                <small>{attachment.size}</small>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {message.quotePrevious && previous ? (
+                        <div className="quote">
+                          <p className="quote-label">Quoted text</p>
+                          <div className="quote-content">
+                            <p>
+                              {formatDate(previous.date, project.locale)}{" "}
+                              {previous.senderName} &lt;{previous.senderEmail}
+                              &gt;:
+                            </p>
+                            <blockquote>{previous.body}</blockquote>
+                          </div>
+                        </div>
+                      ) : null}
+                    </section>
+                  );
+                })}
+              </div>
+
+              <div className="print-page-footer">
+                <div className="print-footer-row">
+                  <span className="print-footer-left">
+                    {project.printFooterLeft}
+                  </span>
+                  <span className="print-footer-right">
+                    {project.printFooterRight.trim()
+                      ? project.printFooterRight
+                      : formatPrintStamp(project.locale)}
+                  </span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
