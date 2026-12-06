@@ -477,6 +477,18 @@ function pdfAttachmentIcon(type: AttachmentType, x: number, y: number) {
   ].join("\n");
 }
 
+function pdfGmailLogo(x: number, y: number) {
+  return [
+    `q 0.12 0.42 0.9 rg ${x} ${y} 4 18 re f Q`,
+    `q 0.1 0.55 0.2 rg ${x + 18} ${y} 4 18 re f Q`,
+    `q 0.9 0.1 0.1 rg ${x} ${y + 18} m ${x + 11} ${y + 9} l ${x + 22} ${y + 18} l ${x + 22} ${y + 13} l ${x + 11} ${y + 5} l ${x} ${y + 13} l h f Q`,
+  ].join("\n");
+}
+
+function pdfRule(y: number) {
+  return `q 0.45 0.45 0.45 RG 0.6 w ${PDF_LEFT} ${y} m ${PDF_RIGHT} ${y} S Q`;
+}
+
 function wrapPdfText(value: string, maxChars: number): string[] {
   const lines: string[] = [];
   for (const paragraph of value.replace(/\r/g, "").split("\n")) {
@@ -511,7 +523,7 @@ function clipPdfText(value: string, maxChars: number): string {
 }
 
 export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
-  const pages: PdfPage[] = [{ body: [], y: 720 }];
+  const pages: PdfPage[] = [{ body: [], y: 620 }];
   const current = () => pages[pages.length - 1];
   const newPage = () => pages.push({ body: [], y: 720 });
   const ensure = (height: number) => {
@@ -529,12 +541,21 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
     }
   };
 
-  add("Gmail", 18, 0.18);
-  add(`${project.mailboxName} <${project.mailboxEmail}>`, 9, 0.35, 430);
-  current().y -= 6;
-  add(project.subject || "No subject", 16, 0.05);
-  add(`${project.messages.length} messages`, 9, 0.45);
-  current().y -= 8;
+  current().body.push(pdfGmailLogo(PDF_LEFT, 700));
+  current().body.push(pdfLine("Gmail", PDF_LEFT + 38, 707, 22, 0.18));
+  const owner = clipPdfText(
+    `${project.mailboxName} <${project.mailboxEmail}>`,
+    43,
+  );
+  current().body.push(
+    pdfLine(owner, PDF_RIGHT - Math.min(230, owner.length * 5), 713, 10.5, 0.35),
+  );
+  current().body.push(pdfRule(676));
+  current().body.push(
+    pdfLine(clipPdfText(project.subject || "No subject", 44), PDF_LEFT, 660, 17.5, 0.05),
+  );
+  current().body.push(pdfLine(`${project.messages.length} messages`, PDF_LEFT, 646, 10, 0.45));
+  current().body.push(pdfRule(630));
 
   for (let index = 0; index < project.messages.length; index += 1) {
     const message = project.messages[index];
@@ -606,7 +627,7 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
   pages.forEach((page, index) => {
     const pageLines = [
       pdfLine(headerLeft, PDF_LEFT, 780, 8, 0.25),
-      pdfLine(headerRight, PDF_RIGHT - Math.min(230, headerRight.length * 4.2), 780, 8, 0.25),
+      pdfLine(headerRight, PDF_RIGHT - Math.min(250, headerRight.length * 4.2), 780, 8, 0.25),
       ...page.body,
       ...(project.printFooterLeft.trim()
         ? [pdfLine(project.printFooterLeft, PDF_LEFT, 28, 7, 0.35)]
