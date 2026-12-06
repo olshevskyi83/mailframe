@@ -347,6 +347,8 @@ label[for] {
 .form-grid select,
 .preview-toolbar select {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 9px 10px;
@@ -378,6 +380,8 @@ label[for] {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  overflow: hidden;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -417,17 +421,55 @@ label[for] {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
-.attachment-editor-row {
+.attachment-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1.6fr) minmax(90px, 0.7fr) minmax(110px, 0.8fr) auto;
+  grid-template-columns: minmax(0, 42px) minmax(0, 2fr) minmax(0, 0.7fr) minmax(0, 0.9fr) minmax(0, auto);
   gap: 10px;
   align-items: end;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 10px;
   border: 1px dashed #c9d1dc;
   border-radius: 8px;
   background: white;
+}
+
+.attachment-row label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  color: #5b667a;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.attachment-row input,
+.attachment-row select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: white;
+  color: var(--ink);
+}
+
+.attachment-row select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-row input {
+  overflow-wrap: anywhere;
 }
 
 .attachment-editor-preview {
@@ -544,13 +586,9 @@ label[for] {
 }
 
 .print-document > .print-page-header {
-  position: absolute;
-  top: 7pt;
-  left: 8pt;
-  right: 8pt;
+  position: static;
   margin: 0;
   padding: 0;
-  z-index: 1;
 }
 
 .print-page-header {
@@ -871,14 +909,30 @@ label[for] {
 }
 
 @media (max-width: 900px) {
-  .attachment-editor-row {
-    grid-template-columns: auto 1fr;
+  .attachment-row {
+    grid-template-columns: 42px minmax(0, 1fr);
   }
 
-  .attachment-editor-row label,
-  .attachment-remove,
-  .attachment-editor-preview {
+  .attachment-row label:nth-of-type(1) {
+    grid-column: 2;
+  }
+
+  .attachment-row label:nth-of-type(2),
+  .attachment-row label:nth-of-type(3),
+  .attachment-row .attachment-remove {
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 520px) {
+  .attachment-row {
+    grid-template-columns: 1fr;
+  }
+
+  .attachment-row .attachment-editor-preview,
+  .attachment-row label,
+  .attachment-row .attachment-remove {
+    grid-column: 1;
   }
 }
 
@@ -951,11 +1005,12 @@ label[for] {
   }
 
   .print-document {
-    position: relative;
+    position: static;
     width: 612pt;
-    min-height: 792pt;
+    height: auto;
+    min-height: auto;
     margin: 0;
-    padding: 52pt 42pt 38pt;
+    padding: 72pt 42pt 38pt;
     box-sizing: border-box;
     background: #fff;
     color: #111;
@@ -969,9 +1024,9 @@ label[for] {
   .print-document > .print-page-header,
   .print-page-header {
     position: fixed;
-    top: 7pt;
-    left: 8pt;
-    right: 8pt;
+    top: 6pt;
+    left: 42pt;
+    right: 42pt;
     z-index: 100;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -997,13 +1052,9 @@ label[for] {
   }
 
   .print-page-footer {
-    position: fixed;
-    left: 8pt;
-    right: 8pt;
-    bottom: 7pt;
-    z-index: 100;
+    position: static;
     margin: 0;
-    padding: 0;
+    padding-top: 10pt;
     font-family: "Times New Roman", Times, serif;
     font-size: 8pt;
     line-height: 1;
@@ -1011,12 +1062,16 @@ label[for] {
 
   .printed-message {
     break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .printed-body {
+    break-inside: auto;
+    page-break-inside: auto;
   }
 
   .printed-meta,
-  .attachments-list,
-  .attachment-card,
-  .quote {
+  .attachment-card {
     break-inside: avoid;
     page-break-inside: avoid;
   }

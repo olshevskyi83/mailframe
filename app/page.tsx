@@ -77,8 +77,23 @@ const createLocalId = () =>
   globalThis.crypto?.randomUUID?.() ??
   `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-const makeMessageId = () =>
-  `${createLocalId().replaceAll("-", "").slice(0, 18)}@mock.local`;
+const makeMessageId = (senderEmail = "") => {
+  const trimmed = senderEmail.trim().toLowerCase();
+  const rawDomain = trimmed.split("@").at(-1);
+  const sanitized =
+    rawDomain && trimmed.includes("@")
+      ? rawDomain
+          .replace(/[^a-z0-9.-]/g, "")
+          .replace(/^\.+|\.+$/g, "")
+          .replace(/\.{2,}/g, ".")
+      : "";
+  const safeDomain = sanitized || "mock.invalid";
+  const id = createLocalId()
+    .replaceAll("-", "")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .slice(0, 18);
+  return `${id}@${safeDomain}`;
+};
 
 function isAttachmentType(value: unknown): value is AttachmentType {
   return (
@@ -97,6 +112,39 @@ function detectAttachmentType(name: string): AttachmentType {
   if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "image";
   if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "archive";
   return "other";
+}
+
+const FIXED_ATTACHMENT_EXTENSIONS: Partial<Record<AttachmentType, string>> = {
+  pdf: ".pdf",
+  docx: ".docx",
+  xlsx: ".xlsx",
+};
+
+const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".gif", ".webp"];
+const ARCHIVE_EXTENSIONS = [".zip", ".rar", ".7z", ".tar", ".gz"];
+
+function normalizeFilename(name: string, type: AttachmentType): string {
+  const cleaned = name.trim().replace(/\s+/g, " ");
+  if (!cleaned) return "";
+
+  const extensionMatch = cleaned.match(/(\.[^.\s]+)$/);
+  const extension = extensionMatch?.[1].toLowerCase() ?? "";
+  let stem = extensionMatch
+    ? cleaned.slice(0, -extensionMatch[1].length)
+    : cleaned;
+
+  // Repair names produced by the old editor, such as invoice.pdffile.pdf.
+  stem = stem.replace(/\.(pdf|docx|xlsx)file$/i, "");
+
+  const fixedExtension = FIXED_ATTACHMENT_EXTENSIONS[type];
+  if (fixedExtension) return `${stem || cleaned}${fixedExtension}`;
+  if (type === "image") {
+    return `${stem || cleaned}${IMAGE_EXTENSIONS.includes(extension) ? extension : ".png"}`;
+  }
+  if (type === "archive") {
+    return `${stem || cleaned}${ARCHIVE_EXTENSIONS.includes(extension) ? extension : ".zip"}`;
+  }
+  return cleaned;
 }
 
 function formatLocalDateTime(date: Date) {
@@ -129,7 +177,9 @@ function normalizeAttachment(raw: unknown): Attachment | null {
   const item = raw as Record<string, unknown>;
   const name = typeof item.name === "string" ? item.name.trim() : "";
   const size = typeof item.size === "string" ? item.size.trim() : "";
-  if (!name) return null;
+  const type = isAttachmentType(item.type)
+    ? item.type
+    : detectAttachmentType(name);
   return {
     id:
       typeof item.id === "string" && item.id.trim()
@@ -137,7 +187,7 @@ function normalizeAttachment(raw: unknown): Attachment | null {
         : createLocalId(),
     name,
     size: size || "0 KB",
-    type: isAttachmentType(item.type) ? item.type : detectAttachmentType(name),
+    type,
   };
 }
 
@@ -162,10 +212,13 @@ function migrateMessage(raw: unknown): Message | null {
     ? formatLocalDateTime(new Date())
     : dateCandidate;
 
+  const senderEmail =
+    typeof item.senderEmail === "string" ? item.senderEmail : "";
+
   return {
     id: item.id,
     senderName: typeof item.senderName === "string" ? item.senderName : "",
-    senderEmail: typeof item.senderEmail === "string" ? item.senderEmail : "",
+    senderEmail,
     recipientName:
       typeof item.recipientName === "string" ? item.recipientName : "",
     recipientEmail:
@@ -179,7 +232,7 @@ function migrateMessage(raw: unknown): Message | null {
     messageId:
       typeof item.messageId === "string" && item.messageId
         ? item.messageId
-        : makeMessageId(),
+        : makeMessageId(senderEmail),
   };
 }
 
@@ -264,7 +317,7 @@ const initialProject: Project = {
           type: "xlsx",
         },
       ],
-      messageId: "demo-first-20260707@mock.local",
+      messageId: "demo-first-20260707@example.org",
     },
     {
       id: "m2",
@@ -279,7 +332,7 @@ const initialProject: Project = {
       signature: "Kind regards,\nAlex Morgan",
       quotePrevious: true,
       attachments: [],
-      messageId: "demo-reply-20260707@mock.local",
+      messageId: "demo-reply-20260707@example.com",
     },
     {
       id: "m3",
@@ -294,7 +347,7 @@ const initialProject: Project = {
       signature: "Kind regards,\nSarah Miller",
       quotePrevious: false,
       attachments: [],
-      messageId: "demo-confirm-20260707@mock.local",
+      messageId: "demo-confirm-20260707@example.org",
     },
   ],
 };
@@ -337,7 +390,6 @@ export default function Home() {
       if (!migrated) throw new Error("invalid project");
       setProject(migrated);
       setSelectedId(migrated.messages[0]?.id ?? "");
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
     } catch {
       localStorage.removeItem(STORAGE_KEY);
     }
@@ -385,6 +437,30 @@ export default function Home() {
     });
   };
 
+  const normalizeAttachmentField = (attachment: Attachment) => {
+    const hasExtension = /\.[^.\s]+$/.test(attachment.name.trim());
+    const detectedType = attachment.name && hasExtension
+      ? detectAttachmentType(attachment.name)
+      : attachment.type;
+    updateAttachment(attachment.id, {
+      name: normalizeFilename(attachment.name, detectedType),
+      type: detectedType,
+    });
+  };
+
+  const normalizeProjectAttachments = (value: Project): Project => ({
+    ...value,
+    messages: value.messages.map((message) => ({
+      ...message,
+      attachments: message.attachments.map((attachment) => ({
+        ...attachment,
+        name: attachment.name
+          ? normalizeFilename(attachment.name, attachment.type)
+          : "",
+      })),
+    })),
+  });
+
   const addAttachment = () => {
     if (!selected) return;
     const next: Attachment = {
@@ -418,10 +494,11 @@ export default function Home() {
         nextDate.setTime(Date.now());
       }
       nextDate.setMinutes(nextDate.getMinutes() + 5);
+      const senderEmail = last?.recipientEmail ?? "";
       const message: Message = {
         id,
         senderName: last?.recipientName ?? "",
-        senderEmail: last?.recipientEmail ?? "",
+        senderEmail,
         recipientName: last?.senderName ?? "",
         recipientEmail: last?.senderEmail ?? "",
         cc: "",
@@ -430,7 +507,7 @@ export default function Home() {
         signature: "Kind regards",
         quotePrevious: messages.length > 0,
         attachments: [],
-        messageId: makeMessageId(),
+        messageId: makeMessageId(senderEmail),
       };
       return {
         ...current,
@@ -454,7 +531,9 @@ export default function Home() {
   };
 
   const saveProject = () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+    const normalized = normalizeProjectAttachments(project);
+    setProject(normalized);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
     setSaved(true);
     window.setTimeout(() => setSaved(false), 1800);
   };
@@ -483,7 +562,7 @@ export default function Home() {
   };
 
   const exportProject = () => {
-    const blob = new Blob([JSON.stringify(project, null, 2)], {
+    const blob = new Blob([JSON.stringify(normalizeProjectAttachments(project), null, 2)], {
       type: "application/json",
     });
     const link = document.createElement("a");
@@ -774,7 +853,7 @@ export default function Home() {
                 ) : (
                   <div className="attachments-editor-list">
                     {selectedAttachments.map((attachment) => (
-                      <div className="attachment-editor-row" key={attachment.id}>
+                      <div className="attachment-row" key={attachment.id}>
                         <div className="attachment-editor-preview">
                           <FileIcon type={attachment.type} />
                         </div>
@@ -783,13 +862,12 @@ export default function Home() {
                           <input
                             value={attachment.name}
                             placeholder="e.g. Invoice.pdf"
-                            onChange={(event) => {
-                              const name = event.target.value;
+                            onChange={(event) =>
                               updateAttachment(attachment.id, {
-                                name,
-                                type: detectAttachmentType(name),
-                              });
-                            }}
+                                name: event.target.value,
+                              })
+                            }
+                            onBlur={() => normalizeAttachmentField(attachment)}
                           />
                         </label>
                         <label>
@@ -811,6 +889,10 @@ export default function Home() {
                             onChange={(event) =>
                               updateAttachment(attachment.id, {
                                 type: event.target.value as AttachmentType,
+                                name: normalizeFilename(
+                                  attachment.name,
+                                  event.target.value as AttachmentType,
+                                ),
                               })
                             }
                           >
@@ -842,7 +924,11 @@ export default function Home() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => patchMessage({ messageId: makeMessageId() })}
+                  onClick={() =>
+                    patchMessage({
+                      messageId: makeMessageId(selected.senderEmail),
+                    })
+                  }
                 >
                   Regenerate
                 </button>
