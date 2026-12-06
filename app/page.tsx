@@ -200,7 +200,7 @@ function cleanPdfTitle(value: unknown): string {
   const parts = cleaned.split(/\s+-\s+/);
   const lastPart = parts.at(-1) ?? "";
   if (
-    parts.length > 1 &&
+    parts.length > 2 &&
     /(?:\.pdf|-\d+)$/i.test(lastPart) &&
     /[a-z]/i.test(lastPart)
   ) {
