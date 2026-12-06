@@ -195,18 +195,8 @@ function normalizeProjectText(value: unknown, fallback: string): string {
     : fallback;
 }
 
-function cleanPdfTitle(value: unknown): string {
-  let cleaned = normalizeProjectText(value, "Mailframe document");
-  const parts = cleaned.split(/\s+-\s+/);
-  const lastPart = parts.at(-1) ?? "";
-  if (
-    parts.length > 2 &&
-    /(?:\.pdf|-\d+)$/i.test(lastPart) &&
-    /[a-z]/i.test(lastPart)
-  ) {
-    cleaned = parts.slice(0, -1).join(" - ");
-  }
-  return cleaned.replace(/(?:\.pdf)+$/i, "").trim() || "Mailframe document";
+function normalizePdfTitle(value: unknown): string {
+  return normalizeProjectText(value, "Mailframe document");
 }
 
 function makePdfFilename(subject: string): string {
@@ -224,10 +214,6 @@ function makePdfFilename(subject: string): string {
     .replace(/[^a-zA-Z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return `${transliterated || "mailframe-document"}.pdf`;
-}
-
-function syntheticPrintUrl(value: string): string {
-  return `Demo URL · ${value.trim() || "https://demo.mailframe.local/print/thread"}`;
 }
 
 function normalizeAttachment(raw: unknown): Attachment | null {
@@ -313,7 +299,7 @@ function migrateProject(raw: unknown): Project | null {
 
   return {
     subject: item.subject,
-    pdfTitle: cleanPdfTitle(item.pdfTitle),
+    pdfTitle: normalizePdfTitle(item.pdfTitle),
     mailboxName: typeof item.mailboxName === "string" ? item.mailboxName : "",
     mailboxEmail:
       typeof item.mailboxEmail === "string" ? item.mailboxEmail : "",
@@ -325,7 +311,7 @@ function migrateProject(raw: unknown): Project | null {
     printHeaderRight:
       typeof item.printHeaderRight === "string"
         ? item.printHeaderRight
-        : "https://demo.mailframe.local/print/thread",
+        : "https://mailframe.local/print/thread",
     printFooterLeft:
       typeof item.printFooterLeft === "string" ? item.printFooterLeft : "",
     printFooterRight:
@@ -342,7 +328,7 @@ const initialProject: Project = {
   mailboxEmail: "alex.morgan@example.com",
   locale: "en-GB",
   printHeaderLeft: "Gmail — Payment schedule confirmation",
-  printHeaderRight: "https://demo.mailframe.local/print/thread",
+  printHeaderRight: "https://mailframe.local/print/thread",
   printFooterLeft: "",
   printFooterRight: "",
   showQuotedText: false,
@@ -465,24 +451,64 @@ function pdfTextHex(value: string): string {
   return `<${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}>`;
 }
 
-function pdfLine(text: string, x: number, y: number, size = 9, gray = 0.1) {
-  return `BT /F1 ${size} Tf ${gray} ${gray} ${gray} rg ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfTextHex(text)} Tj ET`;
+function pdfLine(
+  text: string,
+  x: number,
+  y: number,
+  size = 9,
+  gray = 0.1,
+  font = "/F1",
+) {
+  return `BT ${font} ${size} Tf ${gray} ${gray} ${gray} rg ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfTextHex(text)} Tj ET`;
+}
+
+const PDF_REFERENCE_ICON_DATA = {
+  docx: {
+    rgb: "eJxjYACDFkIgIiICopJh8upn/Suft0/fDxT9jwMApYAqdXR0oBqAqHPpy4Z5zyonX0vvuhpee8Gv7LRL9h6tpO1wDRA9UA24DOb03gRhMCADoME7T7xtnnMroeHU7YefIGREwbLuJXeBGo7BAFAbkIRqAKqAawC6BEj6Zi0v75oDtwFFA9DdQA6QBCpdt/uGUehMoNlAEmgtm9NsuFKEBqAvgZz0us1ADUCXsJo1mcZt0rDLBQpi1wAMEyAHqBRiKlADEAGtAgpyWHRi8QMwBIEciMEfPv0CMmwztkGcDmQjBxpUA1waEwA1YLEBGDvA0IAgoKMhCOgYiNuw2CAZtkUkaLNV4nzMpHEMCSA0ICc+XG5DsQFZwzFCAF0DAxEAALkzzW8=",
+    alpha: "eJxj+I8GGEa2AACA+f8B",
+  },
+  pdf: {
+    rgb: "eJxjYACDFkIgIiICopLhaVX1i9y8w+npQNH/OABQCqhSR0cHpOHOgoXvQkKR0TchUQgJRHANED0gAFeEhn5zcHYzMkM0MCADXKqBaDkjE7LDjh07BtIAlAaahIaASiEIi4YDnDzr2Dg7TM3QPA20+f+WLVg0IAcrQvLVqz+Jif+7uoAM4jQAlQKNv3EDpA3MACJ8GqDqgNq6uoBsoD+BJBDh0LBlC1QD3D1AxpYtwBjDpgGiGugGDIDFSUClmIFDQAPIeKSQIaDhGCGAroGBCAAAmZKogw==",
+    alpha: "eJxj+I8GGEa2AACA+f8B",
+  },
+  gmail: {
+    width: 96,
+    height: 96,
+    rgb: "eJztmk1rE1EYRgdMrTv3Kk2aFDdVEJO0ClKuSRoExWJrrboqfqykrnQlaJXUhbjwBwiKGxtLxYVfNSkB+4G40X9QQZR0qljUoraF+k5umg5JZu7cmbkzmel7eBA3TiaHe6YmKkkIgiAIgiAIgiAIgviHmVBoOtwyEwnOhJVNw6+twdlQyO37Ms/ym6aVXGAlH1jNb4HBb1YmA38LzdwXete2k0qpu9lwS2H3DgH3L5A/hW3L+SbFSL2BrLWC4Wspp0bbzoYm7xyl8mFh7d/EVva1ZiO7pg3YKa81WCDC354V4Fys5gzZobmxz1HliWNwYPN9ox4leLgYVbM+yFDvilNtIS47FUfwVHLqXRvFYFa103tmm7BT2XwyukaIcwK0mSPk2/F95uwoywU0L21FkJyMLyTjMok7qKIOMtkPdwIzLygvTBBdsds1R6Ub6LAqaFKwIOUoJWIO5wZZLaRi6nto3BNUduRgbpWsvCTIsdzUWXlPkNDcarPypCBBudXNyquCbM9NKytvC7IlN5m0G3khrwqymFsxHZMThl5FlKChC+NTkYhQQaZzKzXFyMq6oKVc8/lxonkTiZHfA1c/vNzbKVoQV27Gs7IoaG5iezp7NDbapycIduSm/LDrrGhBdN9Jp74drqysCHr1IngwewLssAXR3eq/y5WbOUGw+VSH5tnhzMqcIMhq5FmUquEQBLt4Kfd6T1S0IGWJeFVu5rIyIQiyOjOWUtvhEATrufbp0aEB4YKUdVRyM50VryDIqivbU2WHTxAslVnM9N1h5mZZUDk3K1kZF1SblXlBdOeGCvo/3WwRZON4s7IqCHbs+medn26uGzEoSCsrGwTRDZ+6Vzc3140wBelnZZsg2ODlt7W5uW5EXxAzKzsFlXL7UpWb60Z0BBnJymZBdDcGNnJz3UhdQcazEiIIdvrKR5qb60ZqBUFWfWNpXjs2C4J1Zxbvk0HXjVTt6fPwgdFeE3bsF0QHn85dl1LZQjJmTo1AQfDHi93uq5Hh7+KlL5saUZCkfMgsfWfo4kg7vZMGFQTA53JXcoOs1O+lcQVRHM1tPSsvCZKczG09K48JksTnVpWV9wRRhORWLyuvCpJE5FYvKw8LkmzLTfm+kflanhREsZRbIl5Maz50fCJIspIbKyufCJK4czOalX8EUXT++5O5rPwmCPhKojZm5UNBFDlR+w9hZrJS4ytBgJyKWs9Kjd8ESerczGalxoeC7AUFMUBBDFAQAxTEAAUxQEEMUBADFMQABTFAQQwECVpCQbHHOoIyv1BQfPSk5kXJ8I9NLiiu0xeF3P6Z3MyCnvSzL02G1+BhdFh5HnE8ksS/ZT541USzveTBoNt3jSAIgiAIgiAIgiAIgrjNf0VtgGI=",
+    alpha: "eJztmC1PQlEcxk+4gXADgUAgGAgEAsFocCP4EQwGgoEPYDAQmCMQ+AAEA0E3gpFgIBjuJpvFcAMBtzt33QgE3djEjbnj9QL39X/PO4WdJ/Icnt/8Hd+4COno6OjoqEytO3Gccacit3LcsxzHapVTRWmEN1n3C+LzR8PtCh7k483JJw6yOBPdP1+GK25MRXmOo+kYIvO5fmxkGjUxwfGMi/z75dfEyDDsTnEy8zrvflTP9jbDm35IATC+4dKUuwcmekFtAy2XppQeP6OgX0E1h6a0Hj/T4ABYexLbTJoS3z2R0ABsmmA9jAAGTRl6WAGYoilbDyuArImghx1A0ETSwwHAGZrMW8r7mAGwpir44wkDXqhH05oaFD1ensOv4J16OKHJHFDfgT+iir7p559KXHrwD88d+An/0jHo8cMJwLhrsOoRBGCrxKZHGOBpYtUjCOCLBogCfvcNUIfIVrQQmUv/uiHcwdcb77wD/O9DvOT2mmd+1YReJQJQfQ69DGdWgzeIAFQcs+4PzawNIgAZbJpWTcIGEYCYNHl6xAEMmv71SABomjZ6ZABkTVs9cgCCpp0eSUCWpuVl5IwUANZkV5E6AKBpYCKVgKSmZSPRSwO8D9NuWCb0qAGgwuOuS+pRBEDoeg3rUQZAJy6oRx3A0wTpUQjIjgZogAYcKCB8ZjfbD+AuKDv7AVwEZd5Nt/KAUaStpB+NSQPs2DMmo2UtlQLsqxzvgo6Ojo7OIecPMiW3xA==",
+  },
+} as const;
+
+function pdfAsciiHexFromBase64(value: string): string {
+  const bytes = Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+  return `${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}>`;
+}
+
+function pdfRgbLine(text: string, x: number, y: number, color: string) {
+  return `BT /F1 5 Tf ${color} rg ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfTextHex(text)} Tj ET`;
 }
 
 function pdfAttachmentIcon(type: AttachmentType, x: number, y: number) {
-  const label = ATTACHMENT_ICON_LABELS[type];
+  if (type === "pdf" || type === "docx") {
+    return `q 16 0 0 16 ${x} ${y} cm /${type === "pdf" ? "PdfIcon" : "DocxIcon"} Do Q`;
+  }
+  const label = type === "docx" ? "W" : type === "xlsx" ? "X" : ATTACHMENT_ICON_LABELS[type];
+  const color = {
+    pdf: "0.72 0.08 0.08",
+    docx: "0.08 0.32 0.72",
+    xlsx: "0.08 0.45 0.20",
+    image: "0.38 0.16 0.65",
+    archive: "0.72 0.25 0.04",
+    other: "0.25 0.28 0.32",
+  }[type];
   return [
-    `q 0.25 0.25 0.25 RG 0.9 w ${x} ${y} 22 26 re S Q`,
-    pdfLine(label, x + 2, y + 9, 5, 0.15),
+    `q 0.42 0.42 0.42 RG 0.75 w ${x} ${y} 16 20 re S ${x + 10} ${y + 20} m ${x + 16} ${y + 14} l S Q`,
+    pdfRgbLine(label, x + 4, y + 6, color),
   ].join("\n");
 }
 
 function pdfGmailLogo(x: number, y: number) {
-  return [
-    `q 0.12 0.42 0.9 rg ${x} ${y} 4 18 re f Q`,
-    `q 0.1 0.55 0.2 rg ${x + 18} ${y} 4 18 re f Q`,
-    `q 0.9 0.1 0.1 rg ${x} ${y + 18} m ${x + 11} ${y + 9} l ${x + 22} ${y + 18} l ${x + 22} ${y + 13} l ${x + 11} ${y + 5} l ${x} ${y + 13} l h f Q`,
-  ].join("\n");
+  return `q 24 0 0 24 ${x} ${y - 2} cm /GmailLogo Do Q`;
 }
 
 function pdfRule(y: number) {
@@ -552,7 +578,7 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
   );
   current().body.push(pdfRule(676));
   current().body.push(
-    pdfLine(clipPdfText(project.subject || "No subject", 44), PDF_LEFT, 660, 17.5, 0.05),
+    pdfLine(clipPdfText(project.subject || "No subject", 44), PDF_LEFT, 660, 17.5, 0.05, "/F2"),
   );
   current().body.push(pdfLine(`${project.messages.length} messages`, PDF_LEFT, 646, 10, 0.45));
   current().body.push(pdfRule(630));
@@ -561,12 +587,33 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
     const message = project.messages[index];
     const previous = project.messages[index - 1];
     const metaLines = [
-      `${message.senderName} <${message.senderEmail}>`,
       `To: ${message.recipientName} <${message.recipientEmail}>`,
       ...(message.cc ? [`Cc: ${message.cc}`] : []),
-      formatDate(message.date, project.locale),
     ];
-    ensure(metaLines.length * 13 + 18);
+    ensure((metaLines.length + 2) * 13 + 18);
+    if (index > 0) {
+      current().body.push(pdfRule(current().y + 6));
+      current().y -= 10;
+    }
+    const senderY = current().y;
+    current().body.push(
+      pdfLine(
+        `${message.senderName} <${message.senderEmail}>`,
+        PDF_LEFT,
+        senderY,
+        9,
+        0.1,
+        "/F2",
+      ),
+      pdfLine(
+        formatDate(message.date, project.locale),
+        PDF_RIGHT - Math.min(175, formatDate(message.date, project.locale).length * 4.2),
+        senderY,
+        9,
+        0.12,
+      ),
+    );
+    current().y -= 13;
     for (const line of metaLines) add(line, 9, 0.12);
     current().y -= 8;
 
@@ -580,11 +627,16 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
 
     for (const attachment of message.attachments ?? []) {
       const filename = compactPdfFilename(attachment.name);
-      ensure(30);
+      ensure(38);
+      current().body.push(pdfRule(current().y + 6));
+      current().y -= 10;
       current().body.push(
-        pdfAttachmentIcon(attachment.type, PDF_LEFT + 12, current().y - 20),
+        pdfAttachmentIcon(attachment.type, PDF_LEFT + 12, current().y - 12),
       );
-      add(filename, 8, 0.15, PDF_LEFT + 42);
+      current().body.push(
+        pdfLine(filename, PDF_LEFT + 42, current().y, 8, 0.15, "/F2"),
+      );
+      current().y -= 12;
       const size = formatAttachmentSize(attachment.size);
       if (size) add(size, 8, 0.4, PDF_LEFT + 42);
     }
@@ -603,7 +655,10 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
 
   const timestamp = formatPrintStamp(project.locale, generatedAt);
   const headerLeft = clipPdfText(project.printHeaderLeft || "Mailframe", 72);
-  const headerRight = clipPdfText(syntheticPrintUrl(project.printHeaderRight), 52);
+  const headerRight = clipPdfText(
+    project.printHeaderRight.trim() || "https://mailframe.local/print/thread",
+    52,
+  );
   const objects: string[] = [];
   const pageObjectNumbers: number[] = [];
   const contentObjectNumbers: number[] = [];
@@ -612,9 +667,33 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
   objects.push("<< /Type /Catalog /Pages 2 0 R >>");
   objects.push("");
   objects.push(
-      `<< /Title ${pdfTextHex(cleanPdfTitle(project.pdfTitle))} /Producer ${pdfTextHex("Mailframe")} >>`,
+      `<< /Title ${pdfTextHex(normalizePdfTitle(project.pdfTitle))} /Producer ${pdfTextHex("Mailframe")} >>`,
   );
   objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+
+  const gmailMaskObject = objects.length + 1;
+  objects.push("");
+  const gmailImageObject = objects.length + 1;
+  objects.push("");
+  const docxMaskObject = objects.length + 1;
+  objects.push("");
+  const docxImageObject = objects.length + 1;
+  objects.push("");
+  const pdfMaskObject = objects.length + 1;
+  objects.push("");
+  const pdfImageObject = objects.length + 1;
+  objects.push("");
+  const makeIconMask = (data: { alpha: string }, width: number, height: number) =>
+    `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns ${width} >>] /Length ${pdfAsciiHexFromBase64(data.alpha).length} >>\nstream\n${pdfAsciiHexFromBase64(data.alpha)}\nendstream`;
+  const makeIconImage = (data: { rgb: string }, maskObject: number, width: number, height: number) =>
+    `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns ${width} >>] /SMask ${maskObject} 0 R /Length ${pdfAsciiHexFromBase64(data.rgb).length} >>\nstream\n${pdfAsciiHexFromBase64(data.rgb)}\nendstream`;
+  objects[gmailMaskObject - 1] = makeIconMask(PDF_REFERENCE_ICON_DATA.gmail, 96, 96);
+  objects[gmailImageObject - 1] = makeIconImage(PDF_REFERENCE_ICON_DATA.gmail, gmailMaskObject, 96, 96);
+  objects[docxMaskObject - 1] = makeIconMask(PDF_REFERENCE_ICON_DATA.docx, 16, 16);
+  objects[docxImageObject - 1] = makeIconImage(PDF_REFERENCE_ICON_DATA.docx, docxMaskObject, 16, 16);
+  objects[pdfMaskObject - 1] = makeIconMask(PDF_REFERENCE_ICON_DATA.pdf, 16, 16);
+  objects[pdfImageObject - 1] = makeIconImage(PDF_REFERENCE_ICON_DATA.pdf, pdfMaskObject, 16, 16);
 
   for (const page of pages) {
     pageObjectNumbers.push(nextObjectNumber());
@@ -645,7 +724,7 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
     ];
     const stream = pageLines.join("\n");
     objects[pageObjectNumbers[index] - 1] =
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] /Resources << /Font << /F1 4 0 R >> >> /Contents ${contentObjectNumbers[index]} 0 R >>`;
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> /XObject << /GmailLogo ${gmailImageObject} 0 R /DocxIcon ${docxImageObject} 0 R /PdfIcon ${pdfImageObject} 0 R >> >> /Contents ${contentObjectNumbers[index]} 0 R >>`;
     objects[contentObjectNumbers[index] - 1] = `<< /Length ${new TextEncoder().encode(stream).length} >>\nstream\n${stream}\nendstream`;
   });
 
@@ -862,9 +941,8 @@ export default function Home() {
   };
 
   const exportPdf = () => {
-    const generatedAt = new Date();
     const normalized = normalizeProjectAttachments(project);
-    const blob = new Blob([buildPdf(normalized, generatedAt)], {
+    const blob = new Blob([buildPdf(normalized, new Date())], {
       type: "application/pdf",
     });
     const link = document.createElement("a");
@@ -1020,9 +1098,7 @@ export default function Home() {
                 placeholder="Mailframe document"
                 onChange={(event) =>
                   patchProject({
-                    pdfTitle: event.target.value
-                      .trim()
-                      .replace(/(?:\.pdf)+$/i, ""),
+                    pdfTitle: event.target.value,
                   })
                 }
               />
@@ -1044,7 +1120,7 @@ export default function Home() {
               />
             </label>
             <label className="wide">
-              Header — right (synthetic/demo URL)
+              Header — right URL
               <input
                 value={project.printHeaderRight}
                 onChange={(event) =>
@@ -1305,7 +1381,7 @@ export default function Home() {
                           {project.printHeaderLeft}
                         </span>
                         <span className="print-header-right">
-                          {syntheticPrintUrl(project.printHeaderRight)}
+                          {project.printHeaderRight}
                         </span>
                       </div>
                     </th>
