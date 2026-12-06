@@ -971,113 +971,130 @@ export default function Home() {
 
           <div className="preview-sheet">
             <article className="print-document">
-              <div className="print-page-header">
-                <span className="print-header-left">
-                  {project.printHeaderLeft}
-                </span>
-                <span className="print-header-right">
-                  {project.printHeaderRight}
-                </span>
-              </div>
-
-              <div className="gmail-content">
-                <header className="gmail-header">
-                  <div className="gmail-wordmark">
-                    <img
-                      src="/gmail-logo.png"
-                      alt=""
-                      className="gmail-logo"
-                    />
-                    <strong>Gmail</strong>
-                  </div>
-                  <Person
-                    name={project.mailboxName}
-                    email={project.mailboxEmail}
-                    strong
-                  />
-                </header>
-
-                <div className="thread-title">
-                  <h2>{project.subject || "No subject"}</h2>
-                  <p>Messages: {project.messages.length}</p>
-                </div>
-
-                {orderedMessages.map((message, index) => {
-                  const previous = orderedMessages[index - 1];
-                  const attachments = message.attachments ?? [];
-                  return (
-                    <section className="printed-message" key={message.id}>
-                      <div className="printed-meta">
-                        <div>
+              <table className="print-flow-table">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <div className="print-page-header">
+                        <span className="print-header-left">
+                          {project.printHeaderLeft}
+                        </span>
+                        <span className="print-header-right">
+                          {project.printHeaderRight}
+                        </span>
+                      </div>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <div className="gmail-content">
+                        <header className="gmail-header">
+                          <div className="gmail-wordmark">
+                            <img
+                              src="/gmail-logo.png"
+                              alt=""
+                              className="gmail-logo"
+                            />
+                            <strong>Gmail</strong>
+                          </div>
                           <Person
-                            name={message.senderName}
-                            email={message.senderEmail}
+                            name={project.mailboxName}
+                            email={project.mailboxEmail}
                             strong
                           />
-                          <p>
-                            To:{" "}
-                            <Person
-                              name={message.recipientName}
-                              email={message.recipientEmail}
-                            />
-                          </p>
-                          {message.cc ? <p>Cc: {message.cc}</p> : null}
+                        </header>
+
+                        <div className="thread-title">
+                          <h2>{project.subject || "No subject"}</h2>
+                          <p>Messages: {project.messages.length}</p>
                         </div>
-                        <time>{formatDate(message.date, project.locale)}</time>
+
+                        {orderedMessages.map((message, index) => {
+                          const previous = orderedMessages[index - 1];
+                          const attachments = message.attachments ?? [];
+                          return (
+                            <section className="printed-message" key={message.id}>
+                              <div className="printed-meta">
+                                <div>
+                                  <Person
+                                    name={message.senderName}
+                                    email={message.senderEmail}
+                                    strong
+                                  />
+                                  <p>
+                                    To:{" "}
+                                    <Person
+                                      name={message.recipientName}
+                                      email={message.recipientEmail}
+                                    />
+                                  </p>
+                                  {message.cc ? <p>Cc: {message.cc}</p> : null}
+                                </div>
+                                <time>
+                                  {formatDate(message.date, project.locale)}
+                                </time>
+                              </div>
+
+                              <div className="printed-body">
+                                <p>{message.body}</p>
+                                <p className="signature">
+                                  {message.signature}
+                                </p>
+                              </div>
+
+                              {attachments.length > 0 ? (
+                                <div className="attachments-list">
+                                  {attachments.map((attachment) => (
+                                    <div
+                                      className="attachment-card"
+                                      key={attachment.id}
+                                    >
+                                      <FileIcon type={attachment.type} />
+                                      <span>
+                                        <strong>{attachment.name}</strong>
+                                        <small>{attachment.size}</small>
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : null}
+
+                              {message.quotePrevious && previous ? (
+                                <div className="quote">
+                                  <p className="quote-label">Quoted text</p>
+                                  <div className="quote-content">
+                                    <p>
+                                      {formatDate(previous.date, project.locale)}{" "}
+                                      {previous.senderName} &lt;
+                                      {previous.senderEmail}&gt;:
+                                    </p>
+                                    <blockquote>{previous.body}</blockquote>
+                                  </div>
+                                </div>
+                              ) : null}
+                            </section>
+                          );
+                        })}
                       </div>
 
-                      <div className="printed-body">
-                        <p>{message.body}</p>
-                        <p className="signature">{message.signature}</p>
+                      <div className="print-page-footer">
+                        <div className="print-footer-row">
+                          <span className="print-footer-left">
+                            {project.printFooterLeft}
+                          </span>
+                          <span className="print-footer-right">
+                            {project.printFooterRight.trim()
+                              ? project.printFooterRight
+                              : formatPrintStamp(project.locale)}
+                          </span>
+                        </div>
                       </div>
-
-                      {attachments.length > 0 ? (
-                        <div className="attachments-list">
-                          {attachments.map((attachment) => (
-                            <div
-                              className="attachment-card"
-                              key={attachment.id}
-                            >
-                              <FileIcon type={attachment.type} />
-                              <span>
-                                <strong>{attachment.name}</strong>
-                                <small>{attachment.size}</small>
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-
-                      {message.quotePrevious && previous ? (
-                        <div className="quote">
-                          <p className="quote-label">Quoted text</p>
-                          <div className="quote-content">
-                            <p>
-                              {formatDate(previous.date, project.locale)}{" "}
-                              {previous.senderName} &lt;{previous.senderEmail}
-                              &gt;:
-                            </p>
-                            <blockquote>{previous.body}</blockquote>
-                          </div>
-                        </div>
-                      ) : null}
-                    </section>
-                  );
-                })}
-              </div>
-
-              <div className="print-page-footer">
-                <div className="print-footer-row">
-                  <span className="print-footer-left">
-                    {project.printFooterLeft}
-                  </span>
-                  <span className="print-footer-right">
-                    {project.printFooterRight.trim()
-                      ? project.printFooterRight
-                      : formatPrintStamp(project.locale)}
-                  </span>
-                </div>
-              </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </article>
           </div>
         </section>

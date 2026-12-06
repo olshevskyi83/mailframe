@@ -591,6 +591,21 @@ label[for] {
   padding: 0;
 }
 
+.print-flow-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+}
+
+.print-flow-table th,
+.print-flow-table td {
+  padding: 0;
+  border: 0;
+  text-align: initial;
+  vertical-align: top;
+  font-weight: inherit;
+}
+
 .print-page-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -1010,7 +1025,7 @@ label[for] {
     height: auto;
     min-height: auto;
     margin: 0;
-    padding: 72pt 42pt 38pt;
+    padding: 0 42pt 38pt;
     box-sizing: border-box;
     background: #fff;
     color: #111;
@@ -1021,18 +1036,34 @@ label[for] {
     font-family: Arial, Helvetica, sans-serif;
   }
 
-  .print-document > .print-page-header,
+  .print-flow-table {
+    width: 100%;
+  }
+
+  .print-flow-table thead {
+    display: table-header-group;
+  }
+
+  .print-flow-table thead th {
+    padding: 6pt 0 54pt;
+    font-weight: normal;
+  }
+
+  .print-flow-table tbody,
+  .print-flow-table tbody tr,
+  .print-flow-table tbody td {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
   .print-page-header {
-    position: fixed;
-    top: 6pt;
-    left: 42pt;
-    right: 42pt;
-    z-index: 100;
+    position: static;
+    width: 100%;
+    margin: 0;
+    padding: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 18pt;
-    margin: 0;
-    padding: 0;
     color: #111;
     font-family: "Times New Roman", Times, serif;
     font-size: 8pt;
