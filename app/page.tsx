@@ -34,6 +34,7 @@ type Message = {
 
 type Project = {
   subject: string;
+  pdfTitle: string;
   mailboxName: string;
   mailboxEmail: string;
   locale: "en-GB" | "de-DE" | "uk-UA";
@@ -41,6 +42,7 @@ type Project = {
   printHeaderRight: string;
   printFooterLeft: string;
   printFooterRight: string;
+  showQuotedText: boolean;
   messages: Message[];
 };
 
@@ -165,11 +167,32 @@ function formatDate(value: string, locale: string) {
   }).format(date);
 }
 
-function formatPrintStamp(locale: string) {
+function formatPrintStamp(locale: string, date = new Date()) {
   return new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(new Date());
+  }).format(date);
+}
+
+function formatAttachmentSize(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const match = trimmed.match(/^(\d+(?:\.\d+)?)\s*(B|KB|K|MB|M|GB|G)?$/i);
+  if (!match) return "";
+  const amount = match[1];
+  const unit = (match[2] ?? "K").toUpperCase();
+  if (Number(amount) === 0) return "";
+  if (unit === "B") {
+    const kilobytes = Math.max(1, Math.round(Number(amount) / 1024));
+    return `${kilobytes}K`;
+  }
+  return `${amount}${unit === "KB" ? "K" : unit === "MB" ? "M" : unit === "GB" ? "G" : unit}`;
+}
+
+function normalizeProjectText(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim()
+    ? value.trim().replace(/\s+/g, " ").slice(0, 500)
+    : fallback;
 }
 
 function normalizeAttachment(raw: unknown): Attachment | null {
@@ -186,7 +209,7 @@ function normalizeAttachment(raw: unknown): Attachment | null {
         ? item.id
         : createLocalId(),
     name,
-    size: size || "0 KB",
+    size,
     type,
   };
 }
@@ -255,6 +278,10 @@ function migrateProject(raw: unknown): Project | null {
 
   return {
     subject: item.subject,
+    pdfTitle: normalizeProjectText(
+      item.pdfTitle,
+      "Mailframe document",
+    ),
     mailboxName: typeof item.mailboxName === "string" ? item.mailboxName : "",
     mailboxEmail:
       typeof item.mailboxEmail === "string" ? item.mailboxEmail : "",
@@ -271,12 +298,14 @@ function migrateProject(raw: unknown): Project | null {
       typeof item.printFooterLeft === "string" ? item.printFooterLeft : "",
     printFooterRight:
       typeof item.printFooterRight === "string" ? item.printFooterRight : "",
+    showQuotedText: item.showQuotedText === true,
     messages,
   };
 }
 
 const initialProject: Project = {
   subject: "Payment schedule confirmation",
+  pdfTitle: "Mailframe document",
   mailboxName: "Alex Morgan",
   mailboxEmail: "alex.morgan@example.com",
   locale: "en-GB",
@@ -284,6 +313,7 @@ const initialProject: Project = {
   printHeaderRight: "https://mail.google.com/mail/u/0/#mock-thread",
   printFooterLeft: "",
   printFooterRight: "",
+  showQuotedText: false,
   messages: [
     {
       id: "m1",
@@ -377,6 +407,202 @@ function FileIcon({ type }: { type: AttachmentType }) {
   );
 }
 
+type PdfPage = { body: string[]; y: number };
+
+const PDF_PAGE_WIDTH = 612;
+const PDF_PAGE_HEIGHT = 792;
+const PDF_LEFT = 42;
+const PDF_RIGHT = 570;
+const PDF_BODY_BOTTOM = 70;
+
+const PDF_CHAR_REPLACEMENTS: Record<string, number> = {
+  "—": 45,
+  "–": 45,
+  "“": 34,
+  "”": 34,
+  "’": 39,
+  "…": 46,
+  "·": 46,
+};
+
+function pdfTextHex(value: string): string {
+  const bytes = Array.from(value).map((character) => {
+    const code = character.charCodeAt(0);
+    return PDF_CHAR_REPLACEMENTS[character] ?? (code >= 32 && code <= 255 ? code : 63);
+  });
+  return `<${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}>`;
+}
+
+function pdfLine(text: string, x: number, y: number, size = 9, gray = 0.1) {
+  return `BT /F1 ${size} Tf ${gray} ${gray} ${gray} rg ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfTextHex(text)} Tj ET`;
+}
+
+function wrapPdfText(value: string, maxChars: number): string[] {
+  const lines: string[] = [];
+  for (const paragraph of value.replace(/\r/g, "").split("\n")) {
+    if (!paragraph) {
+      lines.push("");
+      continue;
+    }
+    let remaining = paragraph.trim();
+    while (remaining.length > maxChars) {
+      let cut = remaining.lastIndexOf(" ", maxChars);
+      if (cut < Math.floor(maxChars * 0.55)) cut = maxChars;
+      lines.push(remaining.slice(0, cut).trim());
+      remaining = remaining.slice(cut).trim();
+    }
+    lines.push(remaining);
+  }
+  return lines;
+}
+
+function compactPdfFilename(name: string, maxChars = 42): string {
+  if (name.length <= maxChars) return name;
+  const extensionIndex = name.lastIndexOf(".");
+  const extension = extensionIndex > 0 ? name.slice(extensionIndex) : "";
+  const stem = extension ? name.slice(0, extensionIndex) : name;
+  const available = Math.max(4, maxChars - extension.length - 3);
+  return `${stem.slice(0, available)}...${extension}`;
+}
+
+function clipPdfText(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(1, maxChars - 3))}...`;
+}
+
+export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
+  const pages: PdfPage[] = [{ body: [], y: 720 }];
+  const current = () => pages[pages.length - 1];
+  const newPage = () => pages.push({ body: [], y: 720 });
+  const ensure = (height: number) => {
+    if (current().y - height < PDF_BODY_BOTTOM) newPage();
+  };
+  const add = (text: string, size = 9, gray = 0.1, x = PDF_LEFT) => {
+    current().body.push(pdfLine(text, x, current().y, size, gray));
+    current().y -= size + 4;
+  };
+  const addWrapped = (text: string, maxChars: number, size = 9, gray = 0.1, x = PDF_LEFT) => {
+    for (const line of wrapPdfText(text, maxChars)) {
+      ensure(size + 4);
+      if (line) add(line, size, gray, x);
+      else current().y -= size + 4;
+    }
+  };
+
+  add("Gmail", 18, 0.18);
+  add(`${project.mailboxName} <${project.mailboxEmail}>`, 9, 0.35, 430);
+  current().y -= 6;
+  add(project.subject || "No subject", 16, 0.05);
+  add(`${project.messages.length} messages`, 9, 0.45);
+  current().y -= 8;
+
+  for (let index = 0; index < project.messages.length; index += 1) {
+    const message = project.messages[index];
+    const previous = project.messages[index - 1];
+    const metaLines = [
+      `${message.senderName} <${message.senderEmail}>`,
+      `To: ${message.recipientName} <${message.recipientEmail}>`,
+      ...(message.cc ? [`Cc: ${message.cc}`] : []),
+      formatDate(message.date, project.locale),
+    ];
+    ensure(metaLines.length * 13 + 18);
+    for (const line of metaLines) add(line, 9, 0.12);
+    current().y -= 8;
+
+    addWrapped(message.body, 92, 9, 0.1, PDF_LEFT + 12);
+    const signatureLines = wrapPdfText(message.signature, 82).filter(Boolean);
+    if (signatureLines.length > 0) {
+      ensure(signatureLines.length * 13 + 18);
+      current().y -= 8;
+      for (const line of signatureLines) add(line, 9, 0.1, PDF_LEFT + 12);
+    }
+
+    for (const attachment of message.attachments ?? []) {
+      const filename = compactPdfFilename(attachment.name);
+      ensure(30);
+      add(filename, 8, 0.15, PDF_LEFT + 12);
+      const size = formatAttachmentSize(attachment.size);
+      if (size) add(size, 8, 0.4, PDF_LEFT + 12);
+    }
+
+    if (message.quotePrevious && previous) {
+      ensure(18);
+      if (project.showQuotedText) {
+        add("Quoted text", 8, 0.35, PDF_LEFT + 12);
+        addWrapped(previous.body, 86, 8, 0.4, PDF_LEFT + 18);
+      } else {
+        add("[Quoted text hidden]", 8, 0.4, PDF_LEFT + 12);
+      }
+    }
+    current().y -= 12;
+  }
+
+  const timestamp = formatPrintStamp(project.locale, generatedAt);
+  const headerLeft = clipPdfText(project.printHeaderLeft || "Mailframe", 72);
+  const headerRight = clipPdfText(project.printHeaderRight || "", 52);
+  const footerLeft = "Training simulation — not an actual Gmail export";
+  const objects: string[] = [];
+  const pageObjectNumbers: number[] = [];
+  const contentObjectNumbers: number[] = [];
+  const nextObjectNumber = () => objects.length + 1;
+
+  objects.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objects.push("");
+  objects.push(
+    `<< /Title ${pdfTextHex(project.pdfTitle || "Mailframe document")} /Producer ${pdfTextHex("Mailframe")} >>`,
+  );
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+
+  for (const page of pages) {
+    pageObjectNumbers.push(nextObjectNumber());
+    objects.push("");
+    contentObjectNumbers.push(nextObjectNumber());
+    objects.push("");
+  }
+  objects[1] = `<< /Type /Pages /Kids [${pageObjectNumbers.map((number) => `${number} 0 R`).join(" ")}] /Count ${pages.length} >>`;
+
+  pages.forEach((page, index) => {
+    const pageLines = [
+      pdfLine(headerLeft, PDF_LEFT, 780, 8, 0.25),
+      pdfLine(headerRight, PDF_RIGHT - Math.min(230, headerRight.length * 4.2), 780, 8, 0.25),
+      ...page.body,
+      pdfLine(footerLeft, PDF_LEFT, 42, 7, 0.35),
+      ...(project.printFooterLeft.trim()
+        ? [pdfLine(project.printFooterLeft, PDF_LEFT, 28, 7, 0.35)]
+        : []),
+      pdfLine(`${index + 1} of ${pages.length}`, 285, 28, 8, 0.2),
+      pdfLine(
+        project.printFooterRight.trim()
+          ? `${clipPdfText(project.printFooterRight, 28)} · ${timestamp}`
+          : timestamp,
+        430,
+        28,
+        7,
+        0.35,
+      ),
+    ];
+    const stream = pageLines.join("\n");
+    objects[pageObjectNumbers[index] - 1] =
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] /Resources << /Font << /F1 4 0 R >> >> /Contents ${contentObjectNumbers[index]} 0 R >>`;
+    objects[contentObjectNumbers[index] - 1] = `<< /Length ${new TextEncoder().encode(stream).length} >>\nstream\n${stream}\nendstream`;
+  });
+
+  const header = "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n";
+  let output = header;
+  const offsets = [0];
+  for (const object of objects) {
+    offsets.push(new TextEncoder().encode(output).length);
+    output += `${offsets.length - 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const xrefOffset = new TextEncoder().encode(output).length;
+  output += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let index = 1; index < offsets.length; index += 1) {
+    output += `${String(offsets[index]).padStart(10, "0")} 00000 n \n`;
+  }
+  output += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return new TextEncoder().encode(output);
+}
+
 export default function Home() {
   const [project, setProject] = useState<Project>(initialProject);
   const [selectedId, setSelectedId] = useState(initialProject.messages[0].id);
@@ -390,6 +616,7 @@ export default function Home() {
       if (!migrated) throw new Error("invalid project");
       setProject(migrated);
       setSelectedId(migrated.messages[0]?.id ?? "");
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
     } catch {
       localStorage.removeItem(STORAGE_KEY);
     }
@@ -572,6 +799,21 @@ export default function Home() {
     URL.revokeObjectURL(link.href);
   };
 
+  const exportPdf = () => {
+    const generatedAt = new Date();
+    const normalized = normalizeProjectAttachments(project);
+    const blob = new Blob([buildPdf(normalized, generatedAt)], {
+      type: "application/pdf",
+    });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${(normalized.pdfTitle || "mailframe-document")
+      .replace(/[^a-z0-9._-]+/gi, "-")
+      .replace(/^-+|-+$/g, "") || "mailframe-document"}.pdf`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
   return (
     <main className="app-shell">
       <header className="topbar">
@@ -593,13 +835,12 @@ export default function Home() {
             <button
               type="button"
               className="button primary"
-              onClick={() => window.print()}
+              onClick={exportPdf}
             >
               Export PDF
             </button>
             <p className="print-hint">
-              For a consistent PDF, disable the browser’s Headers and footers
-              option.
+              Generates a paginated PDF with its own metadata and headers.
             </p>
           </div>
         </div>
@@ -712,6 +953,16 @@ export default function Home() {
                 }
               />
             </label>
+            <label className="wide">
+              PDF document title
+              <input
+                value={project.pdfTitle}
+                placeholder="Mailframe document"
+                onChange={(event) =>
+                  patchProject({ pdfTitle: event.target.value })
+                }
+              />
+            </label>
           </div>
 
           <div className="form-grid print-fields">
@@ -756,6 +1007,16 @@ export default function Home() {
                   patchProject({ printFooterRight: event.target.value })
                 }
               />
+            </label>
+            <label className="check-row wide">
+              <input
+                type="checkbox"
+                checked={project.showQuotedText}
+                onChange={(event) =>
+                  patchProject({ showQuotedText: event.target.checked })
+                }
+              />
+              Include quoted text in PDF (hidden by default)
             </label>
           </div>
 
@@ -1008,7 +1269,7 @@ export default function Home() {
 
                         <div className="thread-title">
                           <h2>{project.subject || "No subject"}</h2>
-                          <p>Messages: {project.messages.length}</p>
+                          <p>{project.messages.length} messages</p>
                         </div>
 
                         {orderedMessages.map((message, index) => {
@@ -1054,24 +1315,22 @@ export default function Home() {
                                       <FileIcon type={attachment.type} />
                                       <span>
                                         <strong>{attachment.name}</strong>
-                                        <small>{attachment.size}</small>
+                                        {formatAttachmentSize(attachment.size) ? (
+                                          <small>
+                                            {formatAttachmentSize(attachment.size)}
+                                          </small>
+                                        ) : null}
                                       </span>
                                     </div>
                                   ))}
                                 </div>
                               ) : null}
 
-                              {message.quotePrevious && previous ? (
-                                <div className="quote">
-                                  <p className="quote-label">Quoted text</p>
-                                  <div className="quote-content">
-                                    <p>
-                                      {formatDate(previous.date, project.locale)}{" "}
-                                      {previous.senderName} &lt;
-                                      {previous.senderEmail}&gt;:
-                                    </p>
-                                    <blockquote>{previous.body}</blockquote>
-                                  </div>
+                              {message.quotePrevious ? (
+                                <div className="quote-hidden">
+                                  {project.showQuotedText && previous
+                                    ? `[Quoted text available in editor: ${previous.senderName}]`
+                                    : "[Quoted text hidden]"}
                                 </div>
                               ) : null}
                             </section>
