@@ -1123,6 +1123,9 @@ label[for] {
   }
 
   .file-icon {
+    border: 1.5px solid currentColor;
+    background: transparent !important;
+    color: #222;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }

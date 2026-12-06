@@ -195,6 +195,41 @@ function normalizeProjectText(value: unknown, fallback: string): string {
     : fallback;
 }
 
+function cleanPdfTitle(value: unknown): string {
+  let cleaned = normalizeProjectText(value, "Mailframe document");
+  const parts = cleaned.split(/\s+-\s+/);
+  const lastPart = parts.at(-1) ?? "";
+  if (
+    parts.length > 1 &&
+    /(?:\.pdf|-\d+)$/i.test(lastPart) &&
+    /[a-z]/i.test(lastPart)
+  ) {
+    cleaned = parts.slice(0, -1).join(" - ");
+  }
+  return cleaned.replace(/(?:\.pdf)+$/i, "").trim() || "Mailframe document";
+}
+
+function makePdfFilename(subject: string): string {
+  const transliterated = subject.replace(/(?:\.pdf)+$/i, "")
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/Ä/g, "Ae")
+    .replace(/Ö/g, "Oe")
+    .replace(/Ü/g, "Ue")
+    .replace(/ß/g, "ss")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${transliterated || "mailframe-document"}.pdf`;
+}
+
+function syntheticPrintUrl(value: string): string {
+  return `Demo URL · ${value.trim() || "https://demo.mailframe.local/print/thread"}`;
+}
+
 function normalizeAttachment(raw: unknown): Attachment | null {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Record<string, unknown>;
@@ -278,10 +313,7 @@ function migrateProject(raw: unknown): Project | null {
 
   return {
     subject: item.subject,
-    pdfTitle: normalizeProjectText(
-      item.pdfTitle,
-      "Mailframe document",
-    ),
+    pdfTitle: cleanPdfTitle(item.pdfTitle),
     mailboxName: typeof item.mailboxName === "string" ? item.mailboxName : "",
     mailboxEmail:
       typeof item.mailboxEmail === "string" ? item.mailboxEmail : "",
@@ -293,7 +325,7 @@ function migrateProject(raw: unknown): Project | null {
     printHeaderRight:
       typeof item.printHeaderRight === "string"
         ? item.printHeaderRight
-        : "https://mail.google.com/mail/u/0/#mock-thread",
+        : "https://demo.mailframe.local/print/thread",
     printFooterLeft:
       typeof item.printFooterLeft === "string" ? item.printFooterLeft : "",
     printFooterRight:
@@ -310,7 +342,7 @@ const initialProject: Project = {
   mailboxEmail: "alex.morgan@example.com",
   locale: "en-GB",
   printHeaderLeft: "Gmail — Payment schedule confirmation",
-  printHeaderRight: "https://mail.google.com/mail/u/0/#mock-thread",
+  printHeaderRight: "https://demo.mailframe.local/print/thread",
   printFooterLeft: "",
   printFooterRight: "",
   showQuotedText: false,
@@ -437,6 +469,14 @@ function pdfLine(text: string, x: number, y: number, size = 9, gray = 0.1) {
   return `BT /F1 ${size} Tf ${gray} ${gray} ${gray} rg ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfTextHex(text)} Tj ET`;
 }
 
+function pdfAttachmentIcon(type: AttachmentType, x: number, y: number) {
+  const label = ATTACHMENT_ICON_LABELS[type];
+  return [
+    `q 0.25 0.25 0.25 RG 0.9 w ${x} ${y} 22 26 re S Q`,
+    pdfLine(label, x + 2, y + 9, 5, 0.15),
+  ].join("\n");
+}
+
 function wrapPdfText(value: string, maxChars: number): string[] {
   const lines: string[] = [];
   for (const paragraph of value.replace(/\r/g, "").split("\n")) {
@@ -520,9 +560,12 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
     for (const attachment of message.attachments ?? []) {
       const filename = compactPdfFilename(attachment.name);
       ensure(30);
-      add(filename, 8, 0.15, PDF_LEFT + 12);
+      current().body.push(
+        pdfAttachmentIcon(attachment.type, PDF_LEFT + 12, current().y - 20),
+      );
+      add(filename, 8, 0.15, PDF_LEFT + 42);
       const size = formatAttachmentSize(attachment.size);
-      if (size) add(size, 8, 0.4, PDF_LEFT + 12);
+      if (size) add(size, 8, 0.4, PDF_LEFT + 42);
     }
 
     if (message.quotePrevious && previous) {
@@ -539,8 +582,7 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
 
   const timestamp = formatPrintStamp(project.locale, generatedAt);
   const headerLeft = clipPdfText(project.printHeaderLeft || "Mailframe", 72);
-  const headerRight = clipPdfText(project.printHeaderRight || "", 52);
-  const footerLeft = "Training simulation — not an actual Gmail export";
+  const headerRight = clipPdfText(syntheticPrintUrl(project.printHeaderRight), 52);
   const objects: string[] = [];
   const pageObjectNumbers: number[] = [];
   const contentObjectNumbers: number[] = [];
@@ -549,7 +591,7 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
   objects.push("<< /Type /Catalog /Pages 2 0 R >>");
   objects.push("");
   objects.push(
-    `<< /Title ${pdfTextHex(project.pdfTitle || "Mailframe document")} /Producer ${pdfTextHex("Mailframe")} >>`,
+      `<< /Title ${pdfTextHex(cleanPdfTitle(project.pdfTitle))} /Producer ${pdfTextHex("Mailframe")} >>`,
   );
   objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
 
@@ -566,7 +608,6 @@ export function buildPdf(project: Project, generatedAt: Date): Uint8Array {
       pdfLine(headerLeft, PDF_LEFT, 780, 8, 0.25),
       pdfLine(headerRight, PDF_RIGHT - Math.min(230, headerRight.length * 4.2), 780, 8, 0.25),
       ...page.body,
-      pdfLine(footerLeft, PDF_LEFT, 42, 7, 0.35),
       ...(project.printFooterLeft.trim()
         ? [pdfLine(project.printFooterLeft, PDF_LEFT, 28, 7, 0.35)]
         : []),
@@ -807,9 +848,7 @@ export default function Home() {
     });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `${(normalized.pdfTitle || "mailframe-document")
-      .replace(/[^a-z0-9._-]+/gi, "-")
-      .replace(/^-+|-+$/g, "") || "mailframe-document"}.pdf`;
+    link.download = makePdfFilename(normalized.subject);
     link.click();
     URL.revokeObjectURL(link.href);
   };
@@ -959,7 +998,11 @@ export default function Home() {
                 value={project.pdfTitle}
                 placeholder="Mailframe document"
                 onChange={(event) =>
-                  patchProject({ pdfTitle: event.target.value })
+                  patchProject({
+                    pdfTitle: event.target.value
+                      .trim()
+                      .replace(/(?:\.pdf)+$/i, ""),
+                  })
                 }
               />
             </label>
@@ -980,7 +1023,7 @@ export default function Home() {
               />
             </label>
             <label className="wide">
-              Header — right
+              Header — right (synthetic/demo URL)
               <input
                 value={project.printHeaderRight}
                 onChange={(event) =>
@@ -1241,7 +1284,7 @@ export default function Home() {
                           {project.printHeaderLeft}
                         </span>
                         <span className="print-header-right">
-                          {project.printHeaderRight}
+                          {syntheticPrintUrl(project.printHeaderRight)}
                         </span>
                       </div>
                     </th>
@@ -1314,7 +1357,9 @@ export default function Home() {
                                     >
                                       <FileIcon type={attachment.type} />
                                       <span>
-                                        <strong>{attachment.name}</strong>
+                                        <strong>
+                                          {compactPdfFilename(attachment.name, 34)}
+                                        </strong>
                                         {formatAttachmentSize(attachment.size) ? (
                                           <small>
                                             {formatAttachmentSize(attachment.size)}
